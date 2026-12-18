@@ -75,7 +75,7 @@ the process environment:
 | Variable | Required | Description |
 |---|---|---|
 | `BOT_API_KEY` | **Yes** | Shared secret sent as `X-Bot-Key` to the backend (with `X-Whatsapp-Id` identifying the sender). The bot exits immediately if it is missing. It must match the backend's key — anyone holding it can impersonate a linked user, so keep it secret and rotate it if it leaks. |
-| `API_BASE_URL` | No | Backend API base URL including `/api`. Default: `https://finanzas-backend-rmik.onrender.com/api`. |
+| `API_BASE_URL` | No | Backend API base URL including `/api`. Default: `https://finanzas-backend-bw2f.onrender.com/api`. |
 | `SITE_URL` | No | Public site URL shown in the welcome message. Default: `https://finanzas.dev.br`. |
 
 `.env` and the WhatsApp session folders (`.wwebjs_auth/`, `.wwebjs_cache/`) are
