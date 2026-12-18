@@ -21,12 +21,12 @@ const CATEGORIAS_SAIDA = {
     alimentacao: {
         icone: "🍽️",
         nome: "Alimentação",
-        palavras: ["mercado", "supermercado", "padaria", "restaurante", "lanche", "almoco", "jantar", "cafe", "pizza", "ifood", "comida", "coca", "refrigerante", "bebida", "acai", "hamburguer", "feira", "acougue", "sorvete", "delivery", "marmita", "agua", "suco", "cerveja"],
+        palavras: ["mercado", "supermercado", "padaria", "restaurante", "lanche", "almoco", "jantar", "cafe", "pizza", "ifood", "comida", "coca", "refrigerante", "bebida", "acai", "hamburguer", "feira", "acougue", "sorvete", "delivery", "marmita", "agua", "suco", "cerveja", "hortifruti"],
     },
     transporte: {
         icone: "🚗",
         nome: "Transporte",
-        palavras: ["uber", "taxi", "onibus", "metro", "gasolina", "combustivel", "estacionamento", "pedagio", "passagem", "oficina", "ipva", "corrida", "etanol", "trem"],
+        palavras: ["uber", "taxi", "onibus", "metro", "gasolina", "combustivel", "estacionamento", "pedagio", "passagem", "oficina", "ipva", "corrida", "etanol", "trem", "carro", "moto"],
     },
     moradia: {
         icone: "🏠",
@@ -41,17 +41,17 @@ const CATEGORIAS_SAIDA = {
     saude: {
         icone: "💊",
         nome: "Saúde",
-        palavras: ["farmacia", "remedio", "medico", "consulta", "dentista", "exame", "hospital", "psicologo", "academia", "plano", "vacina"],
+        palavras: ["farmacia", "remedio", "medico", "consulta", "dentista", "exame", "hospital", "psicologo", "academia", "plano", "vacina", "terapia"],
     },
     educacao: {
         icone: "📚",
         nome: "Educação",
-        palavras: ["curso", "faculdade", "escola", "livro", "mensalidade", "matricula", "udemy", "apostila", "material"],
+        palavras: ["curso", "faculdade", "escola", "livro", "mensalidade", "matricula", "udemy", "apostila", "material", "alura", "aula"],
     },
     assinaturas: {
         icone: "📺",
         nome: "Assinaturas",
-        palavras: ["netflix", "spotify", "disney", "prime", "hbo", "youtube", "icloud", "assinatura", "deezer", "globoplay", "max"],
+        palavras: ["netflix", "spotify", "disney", "prime", "hbo", "youtube", "icloud", "assinatura", "deezer", "globoplay", "max", "chatgpt"],
     },
     outros: { icone: "💸", nome: "Outros", palavras: [] },
 };
@@ -60,7 +60,7 @@ const CATEGORIAS_ENTRADA = {
     salario: {
         icone: "💼",
         nome: "Salário",
-        palavras: ["salario", "ordenado", "holerite", "ferias", "13o", "decimo"],
+        palavras: ["salario", "ordenado", "holerite", "ferias", "13o", "decimo", "contracheque"],
     },
     freelance: {
         icone: "💻",
@@ -93,20 +93,54 @@ const PALAVRAS_FIXAS = [
 
 const palavrasDe = (descNorm) => descNorm.split(/[^a-z0-9]+/).filter(Boolean);
 
+// Frases que vencem a palavra isolada: "conta de agua" é moradia, não
+// alimentação (onde "agua" sozinha cai), igual ao parser do backend.
+const FRASES_SAIDA = [
+    ["conta de agua", "moradia"],
+    ["conta de luz", "moradia"],
+    ["plano de saude", "saude"],
+];
+
 function inferirCategoria(mapa, descNorm) {
+    if (mapa === CATEGORIAS_SAIDA) {
+        const palavras = palavrasDe(descNorm).join(" ");
+        for (const [frase, categoria] of FRASES_SAIDA) {
+            if (` ${palavras} `.includes(` ${frase} `)) return categoria;
+        }
+    }
     const palavras = palavrasDe(descNorm);
     for (const [chave, cfg] of Object.entries(mapa)) {
-        if (palavras.some((p) => cfg.palavras.includes(p))) return chave;
+        // Plural simples: "pizzas"/"ingressos" casam com "pizza"/"ingresso".
+        const casa = (p) =>
+            cfg.palavras.includes(p) || (p.endsWith("s") && cfg.palavras.includes(p.slice(0, -1)));
+        if (palavras.some(casa)) return chave;
     }
     return null;
 }
 
-const PALAVRAS_SAIDA = new Set(["saida", "saidas", "gasto", "gastei", "despesa", "paguei", "comprei", "compra", "debito"]);
-const PALAVRAS_ENTRADA = new Set(["entrada", "entradas", "recebi", "ganhei", "receita", "recebimento", "credito"]);
+const PALAVRAS_SAIDA = new Set(["saida", "saidas", "gasto", "gastei", "despesa", "paguei", "comprei", "compra", "debito", "saiu", "debitou"]);
+const PALAVRAS_ENTRADA = new Set(["entrada", "entradas", "recebi", "ganhei", "receita", "recebimento", "credito", "entrou", "depositou", "creditou"]);
 const RUIDO = new Set(["r$", "reais", "real"]);
+const SUFIXOS_VALOR = new Set(["mil", "k", "reais", "real"]);
+
+// Pontuação colada não pode quebrar o entendimento: "mercado 50,00.",
+// "saida: 50 mercado", "gastei 50 no mercado!".
+const limparToken = (tok) => tok.replace(/^[.,;:!?()"']+|[.,;:!?()"']+$/g, "");
 
 function parseValor(tok) {
-    const t = tok.replace(/^r\$/i, "");
+    const t = limparToken(tok).replace(/^r\$/i, "");
+    // Sufixo colado: "2mil", "1,5k", "50reais" (o sufixo solto, "2 mil",
+    // é tratado em interpretarTransacao).
+    const m = t.match(/^(\d[\d.,]*?)(mil|k|reais|real)?$/i);
+    if (!m) return null;
+    const base = parseNumeroBR(m[1]);
+    if (base === null) return null;
+    const multiplicador = m[2] && /^(mil|k)$/i.test(m[2]) ? 1000 : 1;
+    const v = base * multiplicador;
+    return v > 0 && v < 1e9 ? Math.round(v * 100) / 100 : null;
+}
+
+function parseNumeroBR(t) {
     if (!/^\d[\d.,]*$/.test(t)) return null;
 
     let limpo;
@@ -122,6 +156,20 @@ function parseValor(tok) {
 
     const v = Number(limpo);
     return v > 0 && v < 1e9 ? Math.round(v * 100) / 100 : null;
+}
+
+// Um candidato a valor na frase. "Marcado" (R$, separador decimal/de milhar
+// ou sufixo mil/k/reais) vence inteiro solto, que costuma ser quantidade:
+// "comprei 3 pizzas por R$ 90" é R$ 90, não R$ 3. Mesma regra do backend.
+function candidatoValor(tokLimpo) {
+    const m = tokLimpo.match(/^(r\$)?(\d[\d.,]*?)(mil|k|reais|real)?$/i);
+    if (!m) return null;
+    const valor = parseValor(tokLimpo);
+    if (valor === null) return null;
+    return {
+        valor,
+        marcado: Boolean(m[1] || m[3] || /[.,]/.test(m[2])),
+    };
 }
 
 function parseData(norm) {
@@ -148,37 +196,117 @@ function parseData(norm) {
     return iso;
 }
 
-function interpretarTransacao(texto) {
-    const tokens = texto.trim().replace(/\s+/g, " ").split(" ");
-    let tipo = null;
-    let valor = null;
-    let dataISO = null;
-    const descTokens = [];
+// "dia 5" / "no dia 10": dia do mês corrente; se ainda não chegou (ou não
+// existe neste mês), é o mês passado — mesma lógica do dd/mm sem ano.
+function parseDiaDoMes(dia) {
+    if (!Number.isInteger(dia) || dia < 1 || dia > 31) return null;
+    const hoje = hojeSP();
+    const [ano, mes] = hoje.split("-").map(Number);
+    for (const deslocamento of [0, -1]) {
+        const teste = new Date(Date.UTC(ano, mes - 1 + deslocamento, dia));
+        if (teste.getUTCDate() !== dia) continue;
+        const iso = teste.toISOString().slice(0, 10);
+        if (iso <= hoje) return iso;
+    }
+    return null;
+}
 
-    for (const tok of tokens) {
+const PREPOSICOES = new Set([
+    "no", "na", "nos", "nas", "em", "de", "do", "da", "dos", "das",
+    "com", "para", "pra", "pro", "por", "um", "uma", "ao", "a", "o",
+]);
+
+// Devolve { tipo, valor, dataISO, descricao }, ou { erro } quando a frase
+// tem valor mas é ambígua/inválida (o bot registra sem confirmação, então
+// chutar aqui grava dinheiro errado), ou null quando não há valor nenhum.
+function interpretarTransacao(texto) {
+    const tokens = texto.trim().replace(/\s+/g, " ").split(" ").map(limparToken).filter(Boolean);
+    const tipos = new Set();
+    const candidatos = [];
+    const consumidos = new Set();
+    let dataISO = null;
+    let proximoValorMarcado = false; // "R$ 90": o R$ solto marca o valor seguinte
+
+    for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
         const norm = semAcento(tok.toLowerCase());
 
-        if (RUIDO.has(norm)) continue;
-        if (!tipo && PALAVRAS_SAIDA.has(norm)) { tipo = "saida"; continue; }
-        if (!tipo && PALAVRAS_ENTRADA.has(norm)) { tipo = "entrada"; continue; }
-        if (valor === null) {
-            const v = parseValor(tok);
-            if (v !== null) { valor = v; continue; }
+        if (RUIDO.has(norm)) {
+            consumidos.add(i);
+            if (norm === "r$") proximoValorMarcado = true;
+            continue;
         }
-        if (!dataISO) {
+        if (PALAVRAS_SAIDA.has(norm)) { tipos.add("saida"); consumidos.add(i); continue; }
+        if (PALAVRAS_ENTRADA.has(norm)) { tipos.add("entrada"); consumidos.add(i); continue; }
+
+        if (!dataISO && ["hoje", "ontem", "anteontem"].includes(norm)) {
+            dataISO = parseData(norm);
+            consumidos.add(i);
+            continue;
+        }
+        if (/^\d{1,2}\/\d{1,2}(\/\d{2,4})?$/.test(norm)) {
+            // Data com cara de data mas impossível ("31/02") não pode virar
+            // "hoje" em silêncio.
             const d = parseData(norm);
-            if (d) { dataISO = d; continue; }
+            if (!d) return { erro: "data_invalida" };
+            if (!dataISO) { dataISO = d; consumidos.add(i); continue; }
         }
-        descTokens.push(tok);
+        if (!dataISO && norm === "dia" && /^\d{1,2}$/.test(tokens[i + 1] || "")) {
+            const d = parseDiaDoMes(Number(tokens[i + 1]));
+            if (!d) return { erro: "data_invalida" };
+            dataISO = d;
+            consumidos.add(i);
+            consumidos.add(i + 1);
+            i++;
+            continue;
+        }
+
+        if (/^-\d/.test(tok) || /^\d+,\d{3,}$/.test(tok) || /^\d+\.\d{4,}$/.test(tok)) {
+            return { erro: "valor_invalido" };
+        }
+        const candidato = candidatoValor(tok);
+        if (candidato) {
+            if (proximoValorMarcado) candidato.marcado = true;
+            proximoValorMarcado = false;
+            candidato.indice = i;
+            // Sufixo solto: "2 mil", "1,5 mil", "50 reais".
+            const proximo = semAcento((tokens[i + 1] || "").toLowerCase());
+            if (SUFIXOS_VALOR.has(proximo)) {
+                if (proximo === "mil" || proximo === "k") candidato.valor *= 1000;
+                candidato.valor = Math.round(candidato.valor * 100) / 100;
+                candidato.marcado = true;
+                consumidos.add(i + 1);
+                i++;
+            }
+            if (candidato.valor <= 0 || candidato.valor >= 1e9) return { erro: "valor_invalido" };
+            candidatos.push(candidato);
+            continue;
+        }
+        if (/^0([.,]0{1,2})?$/.test(tok)) return { erro: "valor_invalido" };
     }
 
-    if (valor === null) return null;
+    if (candidatos.length === 0) return null;
+    if (tipos.size > 1) return { erro: "tipo_ambiguo" };
 
-    // "gastei 35 no mercado" -> tira a preposição do começo da descrição
-    let descricao = descTokens.join(" ").replace(/^((no|na|nos|nas|em|de|do|da|com|para|pra|pro|um|uma)\s+)+/i, "").trim();
+    const marcados = candidatos.filter((c) => c.marcado);
+    const escolhiveis = marcados.length > 0 ? marcados : candidatos;
+    if (escolhiveis.length > 1) return { erro: "valores_ambiguos" };
+    const escolhido = escolhiveis[0];
+    consumidos.add(escolhido.indice);
+
+    const descTokens = tokens.filter((_, i) => !consumidos.has(i));
+    while (descTokens.length && PREPOSICOES.has(semAcento(descTokens[0].toLowerCase()))) descTokens.shift();
+    while (descTokens.length && PREPOSICOES.has(semAcento(descTokens[descTokens.length - 1].toLowerCase()))) descTokens.pop();
+
+    let descricao = descTokens.join(" ").trim();
     if (descricao) descricao = descricao.charAt(0).toUpperCase() + descricao.slice(1);
 
-    return { tipo, valor, dataISO, descricao };
+    return {
+        tipo: tipos.size === 1 ? [...tipos][0] : null,
+        valor: escolhido.valor,
+        dataISO,
+        descricao,
+    };
 }
 
 // Decide tipo/categoria (e fixa/variável, para saídas) a partir da descrição,
@@ -196,6 +324,35 @@ function classificarTransacao(t) {
     };
 }
 
+// Código de vínculo: 6 caracteres do alfabeto do backend (sem I, O, 0, 1).
+// Aceita "CONECTAR ABC123" (com pontuação/palavras extras) e o código solto
+// colado da tela de Configurações — mas o solto só com letra+ dígito, para
+// uma palavra comum de 6 letras ("freela") não virar tentativa de vínculo
+// e contar contra o rate limit do backend.
+const ALFABETO_CODIGO = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
+
+function extrairCodigoVinculo(texto) {
+    const limpo = (texto || "").trim();
+    if (/^conectar(\s|:|$)/i.test(limpo)) {
+        const resto = limpo.replace(/^conectar/i, "");
+        for (const tok of resto.split(/\s+/)) {
+            const candidato = tok.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+            if (ALFABETO_CODIGO.test(candidato)) return candidato;
+        }
+        return null;
+    }
+    const candidato = limpo.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
+    if (
+        candidato.length === limpo.length &&
+        ALFABETO_CODIGO.test(candidato) &&
+        /[A-Z]/.test(candidato) &&
+        /\d/.test(candidato)
+    ) {
+        return candidato;
+    }
+    return null;
+}
+
 module.exports = {
     TZ,
     semAcento,
@@ -210,6 +367,8 @@ module.exports = {
     inferirCategoria,
     parseValor,
     parseData,
+    parseDiaDoMes,
     interpretarTransacao,
     classificarTransacao,
+    extrairCodigoVinculo,
 };

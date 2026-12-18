@@ -1,5 +1,7 @@
 # FinanZas WhatsApp Bot
 
+[![CI](https://github.com/dimitrimonteiro/finanZas-bot-whatsapp/actions/workflows/ci.yml/badge.svg)](https://github.com/dimitrimonteiro/finanZas-bot-whatsapp/actions/workflows/ci.yml)
+
 WhatsApp companion for **FinanZas**, a personal finance manager. Users register
 income and expenses in natural language (PT-BR) and check their monthly summary
 without leaving the chat:
@@ -32,23 +34,31 @@ whole ecosystem.
 1. In the web app, the user opens **Configurações → Integração WhatsApp Bot**
    and generates a single-use linking code (6 characters, expires in 10
    minutes, rate-limited by the backend).
-2. The user sends `CONECTAR <code>` to the bot number. The bot exchanges the
-   code with the backend and the number is linked to the account — no user ID
-   is ever pasted into the chat.
+2. The user sends `CONECTAR <code>` to the bot number (pasting just the
+   code, as shown in Settings, also works). The bot exchanges the code with
+   the backend and the number is linked to the account — no user ID is ever
+   pasted into the chat.
 3. From then on, any message is either a command or a transaction in natural
    language. The parser (`parser.js`, pure functions with unit tests)
-   understands amounts in BR format (`1.234,56`, `35,50`, `35.50`), dates
-   (`hoje`, `ontem`, `anteontem`, `dd/mm[/aaaa]`, America/Sao_Paulo) and infers
-   the category (8 expense, 6 income categories) and fixed/variable type from
-   keywords. After registering an expense, the bot warns when that category's
-   monthly budget passes 80% or 100%.
+   understands amounts in BR format (`1.234,56`, `35,50`, `35.50`, `2 mil`),
+   dates (`hoje`, `ontem`, `anteontem`, `dd/mm[/aaaa]`, `dia 10`,
+   America/Sao_Paulo) and infers the category (8 expense, 6 income
+   categories) and fixed/variable type from keywords. Because registration
+   happens without a confirmation step, ambiguous phrases are rejected with
+   a clarifying reply instead of guessed: two unmarked amounts
+   (`comprei 3 pizzas 90` — a marked amount wins, as in
+   `comprei 3 pizzas por R$ 90`), income and expense verbs together, an
+   impossible date (`31/02`) or a non-positive amount. After registering an
+   expense, the bot warns when that category's monthly budget passes 80% or
+   100%. Repeated message deliveries are deduplicated so a transaction is
+   never recorded twice.
 4. Group messages, status broadcasts and non-text messages are ignored.
 
 ## Commands
 
 | Message | What it does |
 |---|---|
-| `CONECTAR <code>` | Link this WhatsApp number to a FinanZas account |
+| `CONECTAR <code>` (or just the code) | Link this WhatsApp number to a FinanZas account |
 | `gastei 50 no mercado` | Register an expense (category inferred) |
 | `entrada 2000 salário` / `recebi 300 freela` | Register income |
 | `saldo` (also `resumo`, `mes`) | Month summary: income, expenses, goal deposits, balance, top 3 categories |
@@ -87,8 +97,9 @@ npm start
 On first run a QR code is printed in the terminal; scan it from the bot
 phone under **WhatsApp → Linked devices**. The session is persisted in
 `.wwebjs_auth/` (LocalAuth), so restarts do not need a new scan. If the
-connection drops, the bot reconnects with exponential backoff (1s → 60s cap)
-and logs structured JSON lines (no message bodies, numbers or secrets).
+connection drops, the bot reconnects with exponential backoff (1s → 60s cap,
+with jitter) and logs structured JSON lines (no message bodies, numbers or
+secrets). Parser tests run in CI on every push to `main`.
 
 ## Scripts
 

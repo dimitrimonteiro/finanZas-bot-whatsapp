@@ -13,6 +13,7 @@ const {
     CATEGORIAS_ENTRADA,
     interpretarTransacao,
     classificarTransacao,
+    extrairCodigoVinculo,
 } = require("./parser");
 
 const API_BASE_URL =
@@ -47,7 +48,10 @@ const apiHeaders = (whatsappId) => ({
     "X-Whatsapp-Id": whatsappId,
 });
 
-const vinculados = new Set();
+// Cache de vínculos com TTL: desvincular pelo site passa a valer aqui em
+// até 10 min mesmo sem nenhuma chamada falhar com 401 antes.
+const VINCULO_TTL_MS = 10 * 60 * 1000;
+const vinculados = new Map(); // whatsappId -> timestamp da confirmação
 
 const client = new Client({
     authStrategy: new LocalAuth({ clientId: "finanzas-bot" }),
@@ -65,7 +69,8 @@ let reconnectTimer = null;
 
 function agendarReconexao(motivo) {
     if (reconnectTimer) return;
-    const delay = Math.min(RECONNECT_BASE_MS * 2 ** reconnectAttempts, RECONNECT_MAX_MS);
+    const delay = Math.min(RECONNECT_BASE_MS * 2 ** reconnectAttempts, RECONNECT_MAX_MS)
+        + Math.floor(Math.random() * 1000); // jitter
     reconnectAttempts += 1;
     log("warn", "reconnect_scheduled", { motivo, tentativa: reconnectAttempts, delayMs: delay });
     reconnectTimer = setTimeout(async () => {
@@ -87,7 +92,10 @@ client.on("qr", (qr) => {
 
 client.on("ready", () => {
     reconnectAttempts = 0;
-    log("info", "ready", { apiBaseUrl: API_BASE_URL });
+    // Só a origem: a URL configurada poderia conter credenciais.
+    let apiOrigin = null;
+    try { apiOrigin = new URL(API_BASE_URL).origin; } catch { /* mantém null */ }
+    log("info", "ready", { apiOrigin });
 });
 
 client.on("auth_failure", () => {
@@ -104,10 +112,11 @@ const formatCurrency = (value) =>
     new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 
 async function verificarVinculo(whatsappId) {
-    if (vinculados.has(whatsappId)) return true;
+    const confirmadoEm = vinculados.get(whatsappId);
+    if (confirmadoEm && Date.now() - confirmadoEm < VINCULO_TTL_MS) return true;
     try {
         await api.get("/whatsapp/status", { headers: apiHeaders(whatsappId) });
-        vinculados.add(whatsappId);
+        vinculados.set(whatsappId, Date.now());
         return true;
     } catch (error) {
         if (error.response?.status === 401 && error.response.data?.erro === "nao_vinculado") {
@@ -128,12 +137,9 @@ async function tratarDesvinculo(error, message) {
 
 async function conectar(message, body) {
     const whatsappId = message.from;
-    const codigo = body
-        .replace(/^conectar/i, "")
-        .replace(/[^a-zA-Z0-9]/g, "")
-        .toUpperCase();
+    const codigo = extrairCodigoVinculo(body);
 
-    if (codigo.length !== 6) {
+    if (!codigo) {
         await message.reply(
             "❌ Código inválido. No site, vá em *Configurações*, clique em *Gerar código de conexão* e envie aqui:\n\nCONECTAR SEU_CODIGO"
         );
@@ -142,7 +148,7 @@ async function conectar(message, body) {
 
     try {
         await api.post("/whatsapp/vincular", { codigo }, { headers: apiHeaders(whatsappId) });
-        vinculados.add(whatsappId);
+        vinculados.set(whatsappId, Date.now());
         await message.reply(`✅ Pronto, você está conectado!\n\n${textoAjuda()}`);
     } catch (error) {
         const erro = error.response?.data?.erro;
@@ -162,7 +168,9 @@ const textoBoasVindas = () =>
 Para usar, entre no site ${SITE_URL}, faça login e, em *Configurações*, clique em *Gerar código de conexão*.
 Depois envie o código aqui, assim:
 
-CONECTAR SEU_CODIGO`;
+CONECTAR SEU_CODIGO
+
+(ou só o código, colado da tela de Configurações)`;
 
 const textoAjuda = () =>
     `*FinanZas* 💰
@@ -177,7 +185,7 @@ Registre tudo em uma mensagem:
 *Comandos*
 • *saldo*: resumo do mês
 • *extrato*: últimos lançamentos
-• *desfazer*: apaga o último lançamento
+• *desfazer*: apaga seu lançamento mais recente
 • *ajuda*: esta mensagem
 • *desconectar*: desvincula o WhatsApp`;
 
@@ -198,6 +206,7 @@ async function avisoOrcamento(whatsappId, categoria) {
         if (!orcamento) return null;
 
         const limite = Number(orcamento.limite);
+        if (!(limite > 0)) return null;
         const mes = mesAtualSP();
         const gasto = saidas.data
             .filter((s) => !s.metaId && (s.categoria || "outros") === categoria && String(s.data).startsWith(mes))
@@ -214,6 +223,8 @@ async function avisoOrcamento(whatsappId, categoria) {
         }
         return null;
     } catch (error) {
+        // Alerta é best-effort: não derruba o registro, mas fica no log.
+        logErroApi("budget_warning_failed", error);
         return null;
     }
 }
@@ -387,13 +398,49 @@ async function desconectar(message) {
     try {
         await api.delete("/whatsapp/vinculo", { headers: apiHeaders(whatsappId) });
     } catch (error) {
-        logErroApi("unlink_failed", error);
+        const jaDesvinculado =
+            error.response?.status === 401 && error.response.data?.erro === "nao_vinculado";
+        if (!jaDesvinculado) {
+            // Não confirmar desconexão que o servidor não fez.
+            logErroApi("unlink_failed", error);
+            await message.reply("⚠️ Não consegui desconectar agora. Tente novamente em instantes.");
+            return;
+        }
     }
     vinculados.delete(whatsappId);
     await message.reply('Você foi desconectado. 👋\n\nPara usar o bot novamente, envie "oi".');
 }
 
 const SAUDACOES = ["oi", "ola", "bom dia", "boa tarde", "boa noite", "eai", "opa", "ei"];
+const AGRADECIMENTOS = ["obrigado", "obrigada", "valeu", "brigado", "brigada"];
+
+// Mensagens de erro do parser em PT, uma por motivo: o bot registra sem
+// confirmação, então ambiguidade vira pergunta, nunca chute.
+const ERROS_PARSER = {
+    valores_ambiguos:
+        "🤔 Encontrei mais de um valor aí. Envie um lançamento por vez, por exemplo: *gastei 90 pizzas* (se 3 era a quantidade, escreva *comprei 3 pizzas por R$ 90*).",
+    tipo_ambiguo:
+        "🤔 Não ficou claro se é entrada ou saída. Use um verbo só: *gastei 50 mercado* ou *recebi 50 freela*.",
+    data_invalida:
+        "📅 Essa data não existe. Confira o dia/mês e tente de novo, por exemplo: *gastei 45 uber 10/10*.",
+    valor_invalido:
+        "💸 Valor inválido: use um valor positivo como *50*, *35,50* ou *1.234,56*.",
+};
+
+// Dedupe de entregas repetidas do WhatsApp Web: a mesma mensagem não pode
+// registrar o lançamento duas vezes. Conjunto limitado (FIFO simples).
+const mensagensVistas = new Set();
+const MAX_MENSAGENS_VISTAS = 500;
+function jaProcessada(message) {
+    const id = message.id?._serialized;
+    if (!id) return false;
+    if (mensagensVistas.has(id)) return true;
+    mensagensVistas.add(id);
+    if (mensagensVistas.size > MAX_MENSAGENS_VISTAS) {
+        mensagensVistas.delete(mensagensVistas.values().next().value);
+    }
+    return false;
+}
 
 client.on("message", async (message) => {
     if (
@@ -401,7 +448,8 @@ client.on("message", async (message) => {
         message.isStatus ||
         message.from === "status@broadcast" ||
         message.from.endsWith("@g.us") ||
-        message.type !== "chat"
+        message.type !== "chat" ||
+        jaProcessada(message)
     ) {
         return;
     }
@@ -409,21 +457,35 @@ client.on("message", async (message) => {
     const whatsappId = message.from;
     const body = (message.body || "").trim();
     if (!body) return;
-    const cmd = semAcento(body.toLowerCase());
+    if (body.length > 500) {
+        await message.reply("Mensagem muito longa 😅 Envie um lançamento curto, por exemplo: *gastei 50 no mercado*.");
+        return;
+    }
+    // "saldo!", "ajuda." e "oi!" são os mesmos comandos ("?" sozinho é comando).
+    const cmd = semAcento(body.toLowerCase()).replace(/[!…]+$/, "").replace(/\.$/, "").trim();
 
     try {
-        if (/^conectar(\s|$)/i.test(body)) {
+        if (/^conectar(\s|:|$)/i.test(body)) {
             await conectar(message, body);
             return;
         }
 
         if (!(await verificarVinculo(whatsappId))) {
+            // Código colado direto da tela de Configurações também vincula.
+            if (extrairCodigoVinculo(body)) {
+                await conectar(message, body);
+                return;
+            }
             await message.reply(textoBoasVindas());
             return;
         }
 
         if (["ajuda", "menu", "help", "?", "comandos"].includes(cmd) || SAUDACOES.includes(cmd)) {
             await message.reply(textoAjuda());
+            return;
+        }
+        if (AGRADECIMENTOS.includes(cmd)) {
+            await message.reply("De nada! 💚 Precisando, envie *ajuda*.");
             return;
         }
         if (["saldo", "resumo", "mes"].includes(cmd)) {
@@ -445,6 +507,10 @@ client.on("message", async (message) => {
 
         // Qualquer outra mensagem: tenta entender como um lançamento
         const transacao = interpretarTransacao(body);
+        if (transacao?.erro) {
+            await message.reply(ERROS_PARSER[transacao.erro] || textoNaoEntendi());
+            return;
+        }
         const temDescricao = transacao && transacao.descricao;
         if (transacao && (transacao.tipo || temDescricao)) {
             await registrar(message, transacao);
@@ -458,4 +524,7 @@ client.on("message", async (message) => {
     }
 });
 
-client.initialize();
+client.initialize().catch((error) => {
+    logErroApi("initialize_failed", error);
+    agendarReconexao("initialize_failed");
+});
