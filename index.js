@@ -17,7 +17,7 @@ const {
 } = require("./parser");
 
 const API_BASE_URL =
-    process.env.API_BASE_URL || "https://finanzas-backend-bw2f.onrender.com/api";
+    process.env.API_BASE_URL || "https://finanzas-backend-rmik.onrender.com/api";
 const BOT_API_KEY = process.env.BOT_API_KEY;
 const SITE_URL = process.env.SITE_URL || "https://finanzas.dev.br";
 
