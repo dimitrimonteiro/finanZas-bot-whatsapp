@@ -5,9 +5,5 @@ node_modules/
 .env.*
 !.env.example
 
-# WhatsApp Web session (LocalAuth) — equivalent to being logged in as the bot
-# number; treat like a credential, never commit or share.
-.wwebjs_auth/
-.wwebjs_cache/
 
 *.log
