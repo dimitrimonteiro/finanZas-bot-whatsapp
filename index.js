@@ -91,6 +91,7 @@ const server = http.createServer((req, res) => {
             let payload;
             try { payload = JSON.parse(raw.toString("utf8")); } catch { return; }
             const msgs = extrairMensagens(payload);
+            for (const e of payload?.entry ?? []) for (const c of e?.changes ?? []) for (const st of c?.value?.statuses ?? []) log("info", "status", { status: st.status, codigo: st.errors?.[0]?.code ?? null, titulo: st.errors?.[0]?.title ?? null });
             log("info", "webhook_received", { mensagens: msgs.length });
             for (const msg of msgs) {
                 if (jaProcessada(msg.id)) continue;
