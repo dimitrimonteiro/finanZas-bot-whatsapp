@@ -41,11 +41,12 @@ const api = axios.create({ baseURL: API_BASE_URL, timeout: 30000 });
 // Envia texto pela Graph API. `to` são só dígitos, como a Meta entrega.
 async function sendReply(to, text) {
     try {
-        await axios.post(
+        const resp = await axios.post(
             `https://graph.facebook.com/${GRAPH_VERSION}/${PHONE_NUMBER_ID}/messages`,
             { messaging_product: "whatsapp", recipient_type: "individual", to, type: "text", text: { body: text } },
             { headers: { Authorization: `Bearer ${ACCESS_TOKEN}`, "Content-Type": "application/json" }, timeout: 30000 }
         );
+        log("info", "send_ok", { status: resp.status });
     } catch (error) {
         log("error", "send_failed", { status: error.response?.status ?? null, codigo: error.response?.data?.error?.code ?? error.code ?? null });
     }
@@ -89,7 +90,9 @@ const server = http.createServer((req, res) => {
             res.writeHead(200); res.end();
             let payload;
             try { payload = JSON.parse(raw.toString("utf8")); } catch { return; }
-            for (const msg of extrairMensagens(payload)) {
+            const msgs = extrairMensagens(payload);
+            log("info", "webhook_received", { mensagens: msgs.length });
+            for (const msg of msgs) {
                 if (jaProcessada(msg.id)) continue;
                 handleMessage(msg).catch((error) =>
                     log("error", "message_failed", { codigo: error.code ?? null }));
